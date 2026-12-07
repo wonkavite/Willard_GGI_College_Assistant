@@ -3,6 +3,7 @@ from typing import AsyncGenerator
 
 from app import resources
 from datetime import datetime
+from google import genai
 
 current_date = datetime.now().strftime("%d %B %Y")
 
@@ -36,22 +37,22 @@ async def call_rag_stream(
     history: list[dict[str, str]] | None = None,
 ) -> AsyncGenerator[str, None]:
     """
-    Generate a grounded response using the shared Groq client.
+    Generate a grounded response using the shared Gemini client.
     Supports both new and ongoing conversations.
     Streams response chunks asynchronously.
     """
 
-    # 1. Access shared Groq client
-    Groq_client = resources.groq_client
+    # 1. Access shared Gemini client
+    gemini_client = resources.gemini_client
 
-    if Groq_client is None:
+    if gemini_client is None:
         raise RuntimeError(
-            "Groq client is not initialized. "
+            "Gemini client is not initialized. "
             "Initialize application resources first."
         )
 
-    if not resources.groq_model:
-        raise ValueError("Missing GROQ_MODEL in .env")
+    if not resources.gemini_model:
+        raise ValueError("Missing GEMINI_MODEL in .env")
 
     # 2. Format retrieved chunks
     cleaned_chunks = []
@@ -115,7 +116,7 @@ Also cite sources attached to the database records above."""
     if history:
         valid_history = []
 
-        for message in history[-1:]:
+        for message in history[-5:]:
             if not isinstance(message, dict):
                 continue
 
@@ -141,20 +142,27 @@ Also cite sources attached to the database records above."""
     })
 
     # 7. Start streaming completion
-    completion = await Groq_client.chat.completions.create(
-        model=resources.groq_model,
-        messages=messages,
-        temperature=1,
-        max_completion_tokens=2048,
-        top_p=1,
-        reasoning_effort="medium",
-        stream=True,
-        stop=None
+    completion = await gemini_client.aio.models.generate_content_stream(
+        model=resources.gemini_model,
+        contents=[
+            {
+                "role": "model" if message["role"] == "assistant" else "user",
+                "parts": [{"text": message["content"]}]
+            }
+            for message in messages
+            if message["role"] != "system"
+        ],
+        config=genai.types.GenerateContentConfig(
+            system_instruction=system_instructions,
+            temperature=1,
+            max_output_tokens=2048,
+            top_p=1
+        )
     )
 
     # 8. Yield generated text
     async for chunk in completion:
-        chunk_text = chunk.choices[0].delta.content or ""
+        chunk_text = chunk.text or ""
 
         if chunk_text:
             yield chunk_text

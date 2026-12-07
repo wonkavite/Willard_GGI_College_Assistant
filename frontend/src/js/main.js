@@ -132,7 +132,7 @@ backHomeButton.addEventListener('click', () => {
 // MESSAGE RENDERING
 // ==================================================
 
-function addMessage(role, content) {
+function addMessage(role, content, shouldScrollToBottom = true) {
     welcomeScreen.classList.add('hidden');
     messages.classList.remove('hidden');
 
@@ -226,7 +226,9 @@ function addMessage(role, content) {
     messages.appendChild(message);
 
     refreshIcons();
-    scrollToBottom();
+    if (shouldScrollToBottom) {
+        scrollToBottom();
+    }
 
     return bubble;
 }
@@ -288,6 +290,17 @@ function scrollToBottom() {
     messagesContainer.scrollTop = messagesContainer.scrollHeight;
 }
 
+function scrollToTopOf(element) {
+    const containerTop =
+        messagesContainer.getBoundingClientRect().top + messagesContainer.clientTop;
+    const topPadding = Number.parseFloat(
+        getComputedStyle(messagesContainer).paddingTop
+    ) || 0;
+
+    messagesContainer.scrollTop +=
+        element.getBoundingClientRect().top - containerTop - topPadding;
+}
+
 // ==================================================
 // API STREAMING
 // ==================================================
@@ -306,6 +319,7 @@ async function sendMessage(text) {
     isSending = true;
     let assistantBubble = null;
     let assistantResponse = '';
+    let assistantResponsePositioned = false;
     let userMessage = null;
     let userMessageAdded = false;
     let timeoutId = null;
@@ -396,12 +410,16 @@ async function sendMessage(text) {
 
             if (!assistantBubble) {
                 removeThinking();
-                assistantBubble = addMessage('assistant', '');
+                assistantBubble = addMessage('assistant', '', false);
             }
 
             assistantResponse += textChunk;
             assistantBubble.innerHTML = renderMarkdown(assistantResponse);
-            scrollToBottom();
+
+            if (!assistantResponsePositioned) {
+                scrollToTopOf(assistantBubble);
+                assistantResponsePositioned = true;
+            }
         };
 
         while (true) {

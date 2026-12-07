@@ -23,8 +23,8 @@ async def run_rag_pipeline(
     # 1. Hybrid retrieval
     retrieved_chunks = await hybrid_chunk_retrieval(
         prompt=query,
-        limit=5,
-        alpha=0.8
+        limit=8,
+        alpha=0.65
     )
 
     # 2. LLM generation and streaming

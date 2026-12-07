@@ -9,6 +9,7 @@ import logging
 logger = logging.getLogger(__name__)
 from dotenv import load_dotenv
 from groq import AsyncGroq
+from google import genai
 from sentence_transformers import SentenceTransformer
 from weaviate.classes.init import AdditionalConfig, Timeout
 
@@ -21,6 +22,9 @@ load_dotenv()
 
 weaviate_url = os.getenv("WEAVIATE_URL")
 weaviate_key = os.getenv("WEAVIATE_API_KEY")
+#Gemimni models
+gemini_api_key = os.getenv("GEMINI_API_KEY")
+gemini_model = os.getenv("GEMINI_MODEL")
 
 groq_key = os.getenv("GROQ_API_KEY")
 groq_model = os.getenv("GROQ_MODEL")
@@ -39,6 +43,7 @@ COLLECTION_NAME = os.getenv(
 
 weaviate_client = None
 groq_client = None
+gemini_client = None
 embedding_model_instance = None
 firebase_app = None
 
@@ -54,12 +59,14 @@ async def initialize_resources():
 
     global weaviate_client
     global groq_client
+    global gemini_client
     global embedding_model_instance
     global firebase_app
 
     if any(resource is not None for resource in (
         weaviate_client,
         groq_client,
+        gemini_client,
         embedding_model_instance,
         firebase_app
     )):
@@ -70,6 +77,7 @@ async def initialize_resources():
         "WEAVIATE_API_KEY": weaviate_key,
         "GROQ_API_KEY": groq_key,
         "GROQ_MODEL": groq_model,
+        "GEMINI_API_KEY": gemini_api_key,
         "EMBEDDING_MODEL": embedding_model
     }
     
@@ -87,6 +95,7 @@ async def initialize_resources():
 
     client = None
     groq = None
+    gemini = None
     firebase = None
 
     try:
@@ -136,7 +145,12 @@ async def initialize_resources():
             api_key=groq_key
         )
 
-        # 3. Load embedding model without blocking event loop
+        # 3. Initialize Google Gemini client
+        gemini = genai.Client(
+            api_key=gemini_api_key
+        )
+
+        # 4. Load embedding model without blocking event loop
         model = await asyncio.to_thread(
             SentenceTransformer,
             embedding_model
@@ -145,6 +159,7 @@ async def initialize_resources():
         # Assign initialized resources
         weaviate_client = client
         groq_client = groq
+        gemini_client = gemini
         embedding_model_instance = model
         firebase_app = firebase
 
@@ -156,6 +171,9 @@ async def initialize_resources():
 
         if groq is not None:
             await groq.close()
+
+        if gemini is not None:
+            gemini.close()
 
         
         if firebase is not None:
@@ -173,6 +191,7 @@ async def close_resources():
 
     global weaviate_client
     global groq_client
+    global gemini_client
     global embedding_model_instance
     global firebase_app
 
@@ -183,6 +202,11 @@ async def close_resources():
     if groq_client is not None:
         await groq_client.close()
         groq_client = None
+
+    if gemini_client is not None:
+        await gemini_client.aio.aclose()
+        gemini_client.close()
+        gemini_client = None
 
     embedding_model_instance = None
 
