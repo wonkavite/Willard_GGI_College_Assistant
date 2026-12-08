@@ -307,7 +307,9 @@ function scrollToTopOf(element) {
 
 let isSending = false;
 const CHAT_ERROR_MESSAGE = "Something went wrong. I'm sorry for that dear";
-const CHAT_TIMEOUT_MS = 20000;
+const CHAT_TIMEOUT_MESSAGE = 'The response took too long. Please try again.';
+const CHAT_OFFLINE_MESSAGE = 'You appear to be offline. Please check your connection and try again.';
+const CHAT_TIMEOUT_MS = 90000;
 const STREAM_COMPLETE_MARKER = 'WONKA_COMPLETE';
 const STREAM_ERROR_MARKER = 'WONKA_ERROR';
 
@@ -326,20 +328,27 @@ async function sendMessage(text) {
     let controller = null;
     let offlineHandler = null;
     let failureDisplayed = false;
+    let cancellationReason = null;
 
     try {
         sendButton.disabled = true;
 
         if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+            cancellationReason = 'offline';
             throw new Error('Browser reports that it is offline.');
         }
 
         controller = new AbortController();
-        offlineHandler = () => controller.abort();
+        const abortRequest = reason => {
+            if (controller.signal.aborted) return;
+            cancellationReason = reason;
+            controller.abort();
+        };
+        offlineHandler = () => abortRequest('offline');
         window.addEventListener('offline', offlineHandler);
 
         if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-            controller.abort();
+            abortRequest('offline');
         }
 
         // Display user message
@@ -362,7 +371,7 @@ async function sendMessage(text) {
 
         showThinking();
 
-        timeoutId = setTimeout(() => controller.abort(), CHAT_TIMEOUT_MS);
+        timeoutId = setTimeout(() => abortRequest('timeout'), CHAT_TIMEOUT_MS);
 
         if (controller.signal.aborted) {
             throw new Error('The chat request was aborted because the browser went offline.');
@@ -471,16 +480,26 @@ async function sendMessage(text) {
         }
 
     } catch (error) {
-        console.error('Wonka API error:', error);
+        const cancellationError = cancellationReason === 'timeout'
+            ? new Error(`Chat request timed out after ${CHAT_TIMEOUT_MS / 1000} seconds.`)
+            : cancellationReason === 'offline'
+                ? new Error('Chat request was aborted because the browser went offline.')
+                : error;
+        const failureMessage = cancellationReason === 'timeout'
+            ? CHAT_TIMEOUT_MESSAGE
+            : cancellationReason === 'offline'
+                ? CHAT_OFFLINE_MESSAGE
+                : CHAT_ERROR_MESSAGE;
+        console.error('Wonka API error:', cancellationError);
 
         if (!failureDisplayed) {
             failureDisplayed = true;
             removeThinking();
 
             if (assistantBubble) {
-                assistantBubble.textContent = CHAT_ERROR_MESSAGE;
+                assistantBubble.textContent = failureMessage;
             } else {
-                assistantBubble = addMessage('assistant', CHAT_ERROR_MESSAGE);
+                assistantBubble = addMessage('assistant', failureMessage);
             }
 
             if (
