@@ -238,8 +238,20 @@ function addMessage(role, content, shouldScrollToBottom = true) {
 // ==================================================
 // THINKING INDICATOR
 // ==================================================
+function showThinking(statusText = 'Thinking...') {
+    const existingIndicator = document.getElementById('thinking-indicator');
 
-function showThinking() {
+    // Update the existing indicator instead of creating a duplicate.
+    if (existingIndicator) {
+        const status = existingIndicator.querySelector('span');
+
+        if (status) {
+            status.textContent = statusText;
+        }
+
+        return;
+    }
+
     const indicator = document.createElement('div');
 
     indicator.id = 'thinking-indicator';
@@ -265,7 +277,7 @@ function showThinking() {
     const text = document.createElement('span');
 
     text.className = 'animate-pulse';
-    text.textContent = 'Thinking...';
+    text.textContent = statusText;
 
     bubble.appendChild(text);
 
@@ -309,9 +321,10 @@ let isSending = false;
 const CHAT_ERROR_MESSAGE = "Something went wrong. I'm sorry for that dear";
 const CHAT_TIMEOUT_MESSAGE = 'The response took too long. Please try again.';
 const CHAT_OFFLINE_MESSAGE = 'You appear to be offline. Please check your connection and try again.';
-const CHAT_TIMEOUT_MS = 90000;
+const CHAT_TIMEOUT_MS = 60000;
 const STREAM_COMPLETE_MARKER = 'WONKA_COMPLETE';
 const STREAM_ERROR_MARKER = 'WONKA_ERROR';
+const STREAM_REROUTING_MARKER = 'WONKA_REROUTING';
 
 async function sendMessage(text) {
     const query = text.trim();
@@ -377,6 +390,28 @@ async function sendMessage(text) {
             throw new Error('The chat request was aborted because the browser went offline.');
         }
 
+        let browserTimezone = 'Asia/Kolkata';
+
+        try {
+            if (
+                typeof Intl !== 'undefined'
+                && Intl.DateTimeFormat
+            ) {
+                const detectedTimezone = Intl.DateTimeFormat()
+                    .resolvedOptions()
+                    .timeZone;
+
+                if (
+                    typeof detectedTimezone === 'string'
+                    && detectedTimezone.trim()
+                ) {
+                    browserTimezone = detectedTimezone.trim();
+                }
+            }
+        } catch (timezoneError) {
+            console.warn('Could not detect the browser timezone.', timezoneError);
+        }
+
         const response = await fetch(`${API_BASE_URL}/api/chat`, {
             method: 'POST',
 
@@ -387,7 +422,8 @@ async function sendMessage(text) {
             body: JSON.stringify({
                 user_id: userId,
                 query: query,
-                history: historyForRequest
+                history: historyForRequest,
+                timezone: browserTimezone
             }),
             signal: controller.signal
         });
@@ -406,66 +442,160 @@ async function sendMessage(text) {
             throw new Error('The server did not provide a readable response stream.');
         }
 
-        const reader = response.body.getReader();
-        const decoder = new TextDecoder();
-        const markerLength = Math.max(
-            STREAM_COMPLETE_MARKER.length,
-            STREAM_ERROR_MARKER.length
-        );
-        let pendingText = '';
+        
+const reader = response.body.getReader();
+const decoder = new TextDecoder();
 
-        const renderResponseText = textChunk => {
-            if (!textChunk) return;
+const STREAM_MARKERS = [
+    STREAM_COMPLETE_MARKER,
+    STREAM_ERROR_MARKER,
+    STREAM_REROUTING_MARKER
+];
 
-            if (!assistantBubble) {
-                removeThinking();
-                assistantBubble = addMessage('assistant', '', false);
+const maxMarkerLength = Math.max(
+    ...STREAM_MARKERS.map(marker => marker.length)
+);
+
+let pendingText = '';
+let terminalMarker = null;
+
+const renderResponseText = textChunk => {
+    if (!textChunk) return;
+
+    removeThinking();
+
+    if (!assistantBubble) {
+        assistantBubble = addMessage('assistant', '', false);
+    }
+
+    assistantResponse += textChunk;
+    assistantBubble.innerHTML = renderMarkdown(assistantResponse);
+
+    if (!assistantResponsePositioned) {
+        scrollToTopOf(assistantBubble);
+        assistantResponsePositioned = true;
+    }
+};
+
+const processPendingText = (flush = false) => {
+    while (pendingText.length > 0 && !terminalMarker) {
+        let markerIndex = -1;
+        let matchedMarker = null;
+
+        // Find the earliest complete marker in the pending text.
+        for (const marker of STREAM_MARKERS) {
+            const index = pendingText.indexOf(marker);
+
+            if (
+                index !== -1 &&
+                (markerIndex === -1 || index < markerIndex)
+            ) {
+                markerIndex = index;
+                matchedMarker = marker;
+            }
+        }
+
+        if (matchedMarker) {
+            // Render any normal response text before the marker.
+            renderResponseText(pendingText.slice(0, markerIndex));
+
+            // Remove the text and marker already processed.
+            pendingText = pendingText.slice(
+                markerIndex + matchedMarker.length
+            );
+
+            if (matchedMarker === STREAM_REROUTING_MARKER) {
+                // Discard the incomplete Gemini response.
+                assistantResponse = '';
+                assistantResponsePositioned = false;
+
+                if (assistantBubble) {
+                    assistantBubble.innerHTML = '';
+                }
+
+                // Inform the user that Wonka is switching models.
+                showThinking('Rerouting your query…');
+
+                continue;
             }
 
-            assistantResponse += textChunk;
-            assistantBubble.innerHTML = renderMarkdown(assistantResponse);
-
-            if (!assistantResponsePositioned) {
-                scrollToTopOf(assistantBubble);
-                assistantResponsePositioned = true;
-            }
-        };
-
-        while (true) {
-            const { done, value } = await reader.read();
-
-            if (done) {
-                pendingText += decoder.decode();
-                break;
+            if (matchedMarker === STREAM_ERROR_MARKER) {
+                throw new Error('The server reported a streaming failure.');
             }
 
-            pendingText += decoder.decode(value, {
-                stream: true
-            });
+            if (matchedMarker === STREAM_COMPLETE_MARKER) {
+                terminalMarker = matchedMarker;
 
-            const safeLength = pendingText.length - markerLength;
+                if (pendingText.length > 0) {
+                    throw new Error('Unexpected data received after completion marker.');
+                }
+
+                return;
+            }
+        } else {
+           if (flush) {
+    const isPartialMarker = STREAM_MARKERS.some(marker =>
+        marker.startsWith(pendingText)
+    );
+
+            if (isPartialMarker) {
+        throw new Error('The response stream ended with an incomplete marker.');
+    }
+
+    renderResponseText(pendingText);
+    pendingText = '';
+    return;
+}
+
+            // Preserve a possible partial marker at the end of this chunk.
+            let safeLength = pendingText.length;
+
+            for (
+                let length = 1;
+                length < maxMarkerLength && length <= pendingText.length;
+                length++
+            ) {
+                const suffix = pendingText.slice(-length);
+
+                if (STREAM_MARKERS.some(marker => marker.startsWith(suffix))) {
+                    safeLength = pendingText.length - length;
+                }
+            }
 
             if (safeLength > 0) {
                 renderResponseText(pendingText.slice(0, safeLength));
                 pendingText = pendingText.slice(safeLength);
             }
-        }
 
-        if (pendingText.endsWith(STREAM_ERROR_MARKER)) {
-            throw new Error('The server reported a streaming failure.');
+            return;
         }
+    }
+};
 
-        if (!pendingText.endsWith(STREAM_COMPLETE_MARKER)) {
-            throw new Error('The response stream ended without a completion marker.');
-        }
+while (true) {
+    const { done, value } = await reader.read();
 
-        renderResponseText(
-            pendingText.slice(0, -STREAM_COMPLETE_MARKER.length)
-        );
+    if (done) {
+        pendingText += decoder.decode();
+        processPendingText(true);
+        break;
+    }
 
-        if (!assistantResponse.trim()) {
-            throw new Error('The server returned an empty response.');
-        }
+    pendingText += decoder.decode(value, {
+        stream: true
+    });
+
+    processPendingText();
+}
+
+if (terminalMarker !== STREAM_COMPLETE_MARKER) {
+    throw new Error('The response stream ended without a completion marker.');
+}
+
+if (!assistantResponse.trim()) {
+    throw new Error('The server returned an empty response.');
+}
+
 
         // Save completed assistant response
         conversationHistory.push({

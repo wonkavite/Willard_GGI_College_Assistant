@@ -10,7 +10,8 @@ from app.services.generation import (
 
 async def run_rag_pipeline(
     query: str,
-    history: list[dict[str, str]] | None = None
+    history: list[dict[str, str]] | None = None,
+    timezone: str = "Asia/Kolkata"
 ) -> AsyncGenerator[str, None]:
     """
     Execute the complete Wonka RAG pipeline.
@@ -32,6 +33,7 @@ async def run_rag_pipeline(
         query=query,
         system_instructions=SYSTEM_INSTRUCTIONS,
         retrieved_chunks=retrieved_chunks,
-        history=history
+        history=history,
+        timezone=timezone
     ):
         yield response_chunk
