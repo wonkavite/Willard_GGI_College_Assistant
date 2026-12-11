@@ -28,25 +28,15 @@ def _format_temporal_context(timezone_name: str, now=None) -> tuple[str, str, st
     institution_timezone = ZoneInfo(DEFAULT_TIMEZONE)
 
     if now is None:
-    now = datetime.now(ZoneInfo("UTC"))
+        now = datetime.now(ZoneInfo("UTC"))
 
     aware_now = (
-
         now.replace(tzinfo=ZoneInfo("UTC"))
         if now.tzinfo is None
         else now
-)
-
-user_now = aware_now.astimezone(user_timezone)
-institution_now = aware_now.astimezone(institution_timezone)
-    else:
-        aware_now = (
-            now.replace(tzinfo=ZoneInfo("UTC"))
-            if now.tzinfo is None
-            else now
-        )
-        user_now = aware_now.astimezone(user_timezone)
-        institution_now = aware_now.astimezone(institution_timezone)
+    )
+    user_now = aware_now.astimezone(user_timezone)
+    institution_now = aware_now.astimezone(institution_timezone)
 
     date_format = "%d %B %Y, %I:%M %p"
 
@@ -174,7 +164,7 @@ These dates and times are authoritative for the current request.
 - Consider whether documents refer to different academic sessions, admission cycles, departments, or circumstances.
 - If the newer record clearly supersedes the older record, provide the newer information as the current answer.
 - When useful, briefly mention that an earlier record contained different information and identify its date.
-- If multiple records contain conflicting information and there is insufficient evidence to establish which one supersedes the other
+- If multiple records contain conflicting information and there is insufficient evidence to establish which one supersedes the other:
 - Present the relevant conflicting information separately and clearly identify the dates and academic sessions associated with each record whenever available.
 - Explain that the retrieved institutional records contain conflicting information.
 - Do not claim that either record is definitively current unless the retrieved evidence supports that conclusion.

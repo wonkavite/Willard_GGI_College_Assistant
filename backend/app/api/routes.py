@@ -39,7 +39,7 @@ class ChatRequest(BaseModel):
 
         try:
             ZoneInfo(timezone_name)
-        except (ZoneInfoNotFoundError, ValueError,TypeError):
+        except (ZoneInfoNotFoundError, ValueError, TypeError):
             return "Asia/Kolkata"
 
         return timezone_name
