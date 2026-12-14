@@ -331,6 +331,8 @@ async function sendMessage(text) {
 
     if (!query || isSending) return;
 
+    chatInput.blur();
+
     isSending = true;
     let assistantBubble = null;
     let assistantResponse = '';
@@ -655,8 +657,6 @@ if (!assistantResponse.trim()) {
 
         isSending = false;
         sendButton.disabled = false;
-
-        chatInput.focus();
     }
 }
 
